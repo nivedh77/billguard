@@ -7,7 +7,7 @@
 By combining Google's Gemini multimodal AI with deterministic financial verification using Python's `Decimal`, BillGuard transforms unstructured supplier invoices into actionable financial intelligence.
 
 <p align="center">
-  <a href="https://billguard-gnij.onrender.com">
+  <a href="https://billguard-gnlj.onrender.com">
     <strong>🚀 Live Demo</strong>
   </a>
   &nbsp; • &nbsp;
