@@ -35,7 +35,7 @@ Set your Gemini API key in `.env` (never commit `.env`):
 
 ```env
 GEMINI_API_KEY=your_key_here
-GEMINI_MODEL=gemini-3.5-flash
+GEMINI_MODEL=gemini-flash-lite-latest
 ```
 
 Run locally and run tests:
@@ -53,6 +53,6 @@ gcloud run deploy billguard \
   --platform managed \
   --region asia-south1 \
   --allow-unauthenticated \
-  --set-env-vars GEMINI_MODEL=gemini-3.5-flash \
+  --set-env-vars GEMINI_MODEL=gemini-flash-lite-latest \
   --set-secrets GEMINI_API_KEY=GEMINI_API_KEY:latest
 ```

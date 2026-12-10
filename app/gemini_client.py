@@ -67,11 +67,9 @@ def _build_client(settings: Settings) -> genai.Client:
     return genai.Client(
         api_key=settings.gemini_api_key,
         http_options=types.HttpOptions(
-            timeout=30_000,
+            timeout=45_000,
             retry_options=types.HttpRetryOptions(
-                attempts=2,
-                initial_delay=0.5,
-                max_delay=2.0,
+                attempts=1,
             ),
         ),
     )
@@ -79,18 +77,16 @@ def _build_client(settings: Settings) -> genai.Client:
 
 # Short in-memory cooldown for models returning 404/503/429 so repeated requests stay fast.
 _UNHEALTHY_MODELS: dict[str, float] = {}
-_MODEL_COOLDOWN_SECONDS = 180.0
+_MODEL_COOLDOWN_SECONDS = 300.0
 
 
 def _model_candidates(primary_model: str) -> list[str]:
     """Return ordered Flash model candidates, deprioritizing recently unhealthy models."""
     ordered = [
         primary_model,
-        "gemini-3.5-flash",
-        "gemini-3-flash-preview",
         "gemini-flash-lite-latest",
-        "gemini-flash-latest",
-        "gemini-3.8-flash",
+        "gemini-3-flash-preview",
+        "gemini-3.5-flash",
     ]
     seen: set[str] = set()
     unique: list[str] = []
@@ -102,13 +98,26 @@ def _model_candidates(primary_model: str) -> list[str]:
     now = time.monotonic()
     healthy = [m for m in unique if _UNHEALTHY_MODELS.get(m, 0.0) <= now]
     cooling = [m for m in unique if _UNHEALTHY_MODELS.get(m, 0.0) > now]
-    return healthy + cooling
+    return (healthy + cooling)[:3]
 
 
-def _is_fallback_eligible(exc: genai_errors.APIError) -> bool:
-    """Return True if an API error warrants trying the next Flash model candidate."""
+def _config_for_model(
+    base_config: types.GenerateContentConfig,
+    model_name: str,
+    thinking_level: types.ThinkingLevel | None,
+) -> types.GenerateContentConfig:
+    """Attach bounded thinking_level for Gemini 3 models to keep latency low."""
+    if thinking_level is not None and "gemini-3" in model_name and "lite" not in model_name:
+        return base_config.model_copy(
+            update={"thinking_config": types.ThinkingConfig(thinking_level=thinking_level)}
+        )
+    return base_config
+
+
+def _is_fallback_eligible(exc: Exception) -> bool:
+    """Return True if an API/network error warrants trying the next Flash model candidate."""
     code = getattr(exc, "code", None)
-    if code in {404, 429, 503, 504}:
+    if code in {404, 429, 500, 503, 504}:
         return True
     msg = str(exc).lower()
     return any(
@@ -121,6 +130,9 @@ def _is_fallback_eligible(exc: genai_errors.APIError) -> bool:
             "overloaded",
             "resource_exhausted",
             "rate limit",
+            "timed out",
+            "timeout",
+            "deadline",
         )
     )
 
@@ -130,28 +142,46 @@ def _call_with_model_fallback(
     models: Sequence[str],
     contents: list[object],
     config: types.GenerateContentConfig,
+    thinking_level: types.ThinkingLevel | None = None,
 ) -> tuple[types.GenerateContentResponse, str]:
-    """Invoke Gemini API, falling back to alternate Flash models on 404 or transient 503/429."""
-    last_error: Exception | None = None
+    """Invoke Gemini API, falling back immediately on 404, 429/503, or timeout without infinite retries."""
+    errors_seen: list[str] = []
     for idx, model_name in enumerate(models):
+        effective_config = _config_for_model(config, model_name, thinking_level)
         try:
             response = client.models.generate_content(
                 model=model_name,
                 contents=contents,
-                config=config,
+                config=effective_config,
             )
             _UNHEALTHY_MODELS.pop(model_name, None)
             return response, model_name
         except genai_errors.APIError as exc:
-            last_error = exc
+            # If thinking_config was rejected by a specific model variant, retry once without it.
+            if getattr(exc, "code", None) == 400 and effective_config.thinking_config is not None:
+                try:
+                    response = client.models.generate_content(
+                        model=model_name,
+                        contents=contents,
+                        config=config,
+                    )
+                    _UNHEALTHY_MODELS.pop(model_name, None)
+                    return response, model_name
+                except genai_errors.APIError as retry_exc:
+                    exc = retry_exc
+            errors_seen.append(f"{model_name}: {exc}")
             if _is_fallback_eligible(exc) and idx < len(models) - 1:
                 _UNHEALTHY_MODELS[model_name] = time.monotonic() + _MODEL_COOLDOWN_SECONDS
                 continue
-            raise GeminiServiceError(f"Gemini API error ({model_name}): {exc}") from exc
+            raise GeminiServiceError(f"Gemini API error ({' | '.join(errors_seen)})") from exc
         except Exception as exc:
-            raise GeminiServiceError(f"Unexpected Gemini communication failure: {exc}") from exc
+            errors_seen.append(f"{model_name}: {type(exc).__name__}: {exc}")
+            if _is_fallback_eligible(exc) and idx < len(models) - 1:
+                _UNHEALTHY_MODELS[model_name] = time.monotonic() + _MODEL_COOLDOWN_SECONDS
+                continue
+            raise GeminiServiceError(f"Gemini communication failure ({' | '.join(errors_seen)})") from exc
 
-    raise GeminiServiceError(f"No configured Gemini Flash model succeeded: {last_error}")
+    raise GeminiServiceError(f"All Gemini Flash candidates failed ({' | '.join(errors_seen)})")
 
 
 def extract_invoice_and_match(
@@ -214,6 +244,7 @@ def extract_invoice_and_match(
         _model_candidates(settings.gemini_model),
         contents,
         config,
+        thinking_level=types.ThinkingLevel.LOW,
     )
 
     parsed = getattr(response, "parsed", None)
@@ -311,6 +342,7 @@ def generate_dispute_messages(
         _model_candidates(model_name),
         [prompt],
         config,
+        thinking_level=types.ThinkingLevel.MINIMAL,
     )
 
     parsed = getattr(response, "parsed", None)

@@ -43,7 +43,7 @@ def get_settings() -> Settings:
         or os.environ.get("GOOGLE_API_KEY")
         or ""
     ).strip()
-    model = os.environ.get("GEMINI_MODEL", "gemini-3.5-flash").strip() or "gemini-3.5-flash"
+    model = os.environ.get("GEMINI_MODEL", "gemini-flash-lite-latest").strip() or "gemini-flash-lite-latest"
     try:
         max_mb = int(os.environ.get("MAX_UPLOAD_MB", "10"))
     except ValueError:
