@@ -1,0 +1,16 @@
+services:
+  - type: web
+    name: billguard
+    runtime: docker
+    plan: free
+    branch: main
+    healthCheckPath: /api/health
+    envVars:
+      - key: PORT
+        value: "10000"
+      - key: GEMINI_MODEL
+        value: gemini-flash-lite-latest
+      - key: MAX_UPLOAD_MB
+        value: "10"
+      - key: GEMINI_API_KEY
+        sync: false
