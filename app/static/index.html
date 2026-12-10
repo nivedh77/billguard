@@ -1,0 +1,386 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>BillGuard — MSME Procurement &amp; Invoice Leak Auditor</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@600;700&display=swap"
+    rel="stylesheet"
+  />
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
+            <path
+              d="M12 2.5L4 6v5.8c0 5.05 3.41 9.77 8 10.95 4.59-1.18 8-5.9 8-10.95V6l-8-3.5z"
+              stroke="currentColor"
+              stroke-width="1.8"
+              stroke-linejoin="round"
+            />
+            <path
+              d="M8.75 12.25l2.25 2.25 4.5-4.75"
+              stroke="currentColor"
+              stroke-width="1.9"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            />
+          </svg>
+        </div>
+        <div>
+          <div class="brand-name">BillGuard</div>
+          <div class="brand-sub">MSME Procurement &amp; Invoice Leak Auditor</div>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <div id="health-pill" class="status-pill status-pill--neutral" aria-live="polite">
+          <span class="status-dot"></span>
+          <span id="health-text">Checking engine…</span>
+        </div>
+        <button id="export-csv-btn" type="button" class="btn btn-secondary" disabled>
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <path d="M12 3v12m0 0l-4-4m4 4l4-4M4 17v2a2 2 0 002 2h12a2 2 0 002-2v-2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+          Export CSV
+        </button>
+        <button id="reset-btn" type="button" class="btn btn-ghost" hidden>New Audit</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container main-shell">
+    <!-- Engine configuration alert (only visible if API key is missing) -->
+    <div id="config-banner" class="alert alert--warning" role="alert" hidden>
+      <div class="alert-title">Gemini API key not configured on server</div>
+      <p class="alert-body">
+        Live AI document extraction requires <code>GEMINI_API_KEY</code> to be set in the environment.
+        BillGuard never fabricates simulated AI responses—configure the key and reload to run audits.
+      </p>
+    </div>
+
+    <!-- Workspace Input Grid -->
+    <section class="panel input-panel" aria-labelledby="upload-heading">
+      <div class="section-head">
+        <div>
+          <span class="eyebrow">Audit Workspace</span>
+          <h1 id="upload-heading" class="section-title">Reconcile Supplier Invoices Before You Pay</h1>
+          <p class="section-desc">
+            Upload any supplier invoice photo or PDF alongside an optional Purchase Order, Rate Card, or Previous Bill.
+            Gemini extracts raw figures &amp; aligns fuzzy line items; Python <code>Decimal</code> verifies all math.
+          </p>
+        </div>
+      </div>
+
+      <form id="audit-form" class="upload-grid" novalidate>
+        <!-- Required Invoice Upload -->
+        <div class="upload-card">
+          <div class="upload-card-head">
+            <span class="step-badge">1</span>
+            <div>
+              <h2>Supplier Invoice <span class="req-tag">Required</span></h2>
+              <p>JPG, PNG, WEBP, or PDF up to 10 MB</p>
+            </div>
+          </div>
+
+          <label id="invoice-dropzone" class="dropzone" for="invoice-file-input" tabindex="0">
+            <input
+              id="invoice-file-input"
+              name="invoice_file"
+              type="file"
+              accept=".jpg,.jpeg,.png,.webp,.pdf,image/jpeg,image/png,image/webp,application/pdf"
+              class="sr-only"
+            />
+            <div class="dropzone-icon" aria-hidden="true">
+              <svg width="26" height="26" viewBox="0 0 24 24" fill="none">
+                <path d="M14 2H7a2 2 0 00-2 2v16a2 2 0 002 2h10a2 2 0 002-2V7l-5-5z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
+                <path d="M14 2v5h5M9 13h6M9 17h4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+              </svg>
+            </div>
+            <div id="invoice-drop-label" class="dropzone-title">Drop invoice image or PDF here, or click to browse</div>
+            <div id="invoice-drop-meta" class="dropzone-sub">Extracts line items, taxes, surcharges, and compliance fields</div>
+          </label>
+          <div class="upload-card-footer">
+            <button id="clear-invoice-btn" type="button" class="link-btn" hidden>Clear invoice</button>
+          </div>
+        </div>
+
+        <!-- Optional Reference Document -->
+        <div class="upload-card">
+          <div class="upload-card-head">
+            <span class="step-badge step-badge--muted">2</span>
+            <div>
+              <h2>Reference Document <span class="opt-tag">Optional</span></h2>
+              <p>Compare against a PO, Rate Card, or Prior Bill</p>
+            </div>
+          </div>
+
+          <div class="segmented" role="radiogroup" aria-label="Reference document type">
+            <label class="seg-option">
+              <input type="radio" name="reference_type" value="purchase_order" checked />
+              <span>Purchase Order</span>
+            </label>
+            <label class="seg-option">
+              <input type="radio" name="reference_type" value="rate_card" />
+              <span>Rate Card</span>
+            </label>
+            <label class="seg-option">
+              <input type="radio" name="reference_type" value="previous_bill" />
+              <span>Previous Bill</span>
+            </label>
+          </div>
+
+          <label id="ref-dropzone" class="dropzone dropzone--compact" for="ref-file-input" tabindex="0">
+            <input
+              id="ref-file-input"
+              name="reference_file"
+              type="file"
+              accept=".jpg,.jpeg,.png,.webp,.pdf,.csv,.txt,.tsv"
+              class="sr-only"
+            />
+            <div id="ref-drop-label" class="dropzone-title">Attach PO / Rate Card file (PDF, image, CSV, TXT)</div>
+            <div id="ref-drop-meta" class="dropzone-sub">Optional — or paste line items below</div>
+          </label>
+
+          <div class="textarea-wrap">
+            <label for="ref-text-input" class="field-label">Or paste reference items / terms</label>
+            <textarea
+              id="ref-text-input"
+              name="reference_text"
+              rows="3"
+              placeholder="e.g. PO-8821: 10mm Copper Pipe | 20 mtr @ 420.00; LED Driver 24W | 10 pcs @ 340.00; Authorized charges: None"
+            ></textarea>
+          </div>
+
+          <div class="upload-card-footer">
+            <button id="clear-ref-btn" type="button" class="link-btn" hidden>Clear reference</button>
+          </div>
+        </div>
+      </form>
+
+      <div class="run-bar">
+        <div class="safety-note">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="1.7"/>
+            <path d="M12 8v5M12 16h.01" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+          </svg>
+          <span>BillGuard never invents unit conversions or delegates arithmetic to AI. Uncertain alignments stay flagged for human sign-off.</span>
+        </div>
+        <button id="run-audit-btn" type="button" class="btn btn-primary btn-lg" disabled>
+          Run Live Invoice Audit
+        </button>
+      </div>
+    </section>
+
+    <!-- Live Synthetic Demo Scenarios -->
+    <section class="panel samples-panel" aria-labelledby="samples-heading">
+      <div class="samples-head">
+        <div>
+          <span class="eyebrow">Live Gemini Scenarios</span>
+          <h2 id="samples-heading" class="section-title-sm">Test Real-World MSME Billing Leaks in One Click</h2>
+        </div>
+        <span class="samples-note">Every scenario sends synthetic PNG/PDF documents directly through Gemini &amp; Python Decimal</span>
+      </div>
+      <div id="samples-grid" class="samples-grid">
+        <div class="sample-skeleton">Loading demonstration scenarios…</div>
+      </div>
+    </section>
+
+    <!-- Progress Indicator -->
+    <section id="progress-section" class="panel progress-panel" aria-live="polite" hidden>
+      <div class="progress-head">
+        <div class="spinner" aria-hidden="true"></div>
+        <div>
+          <h2 id="progress-title" class="progress-title">Analyzing invoice document…</h2>
+          <p id="progress-sub" class="progress-sub">Running live multimodal extraction and deterministic financial verification</p>
+        </div>
+        <div id="progress-timer" class="mono progress-timer">0.0s</div>
+      </div>
+      <ol class="progress-steps">
+        <li id="pstep-1" class="pstep pstep--active"><span class="pstep-dot"></span>Multimodal invoice &amp; PO extraction (Gemini)</li>
+        <li id="pstep-2" class="pstep"><span class="pstep-dot"></span>Semantic product &amp; unit alignment</li>
+        <li id="pstep-3" class="pstep"><span class="pstep-dot"></span>Deterministic Python Decimal math &amp; tax audit</li>
+        <li id="pstep-4" class="pstep"><span class="pstep-dot"></span>Drafting evidence-backed supplier dispute notice</li>
+      </ol>
+    </section>
+
+    <!-- Error Panel -->
+    <section id="error-section" class="alert alert--error" role="alert" hidden>
+      <div class="alert-title" id="error-title">Audit could not be completed</div>
+      <p class="alert-body" id="error-message"></p>
+    </section>
+
+    <!-- Audit Results Dashboard -->
+    <div id="results-root" class="results-root" hidden>
+      <!-- KPI Cards -->
+      <section aria-label="Financial Audit Summary" class="kpi-grid">
+        <article class="kpi-card">
+          <div class="kpi-label">Total Billed</div>
+          <div id="kpi-total-billed" class="kpi-value mono">—</div>
+          <div class="kpi-foot">
+            <span id="kpi-overall-badge" class="badge">—</span>
+            <span id="kpi-risk-score" class="kpi-meta mono">Risk: —/100</span>
+          </div>
+        </article>
+
+        <article class="kpi-card">
+          <div class="kpi-label">Verified Expected Total</div>
+          <div id="kpi-expected-total" class="kpi-value mono">—</div>
+          <div class="kpi-foot">
+            <span class="kpi-meta">After deducting verified overcharges</span>
+          </div>
+        </article>
+
+        <article class="kpi-card kpi-card--highlight">
+          <div class="kpi-label">Verified Overcharges Caught</div>
+          <div id="kpi-overcharge" class="kpi-value mono">—</div>
+          <div class="kpi-foot">
+            <span id="kpi-savings-pct" class="badge badge--neutral mono">0.00% leak</span>
+            <span id="kpi-discrepancy-count" class="kpi-meta">0 verified issues</span>
+          </div>
+        </article>
+
+        <article class="kpi-card">
+          <div class="kpi-label">Needs Human Verification</div>
+          <div id="kpi-exposure" class="kpi-value mono">—</div>
+          <div class="kpi-foot">
+            <span id="kpi-verify-count" class="kpi-meta">0 items flagged for review</span>
+          </div>
+        </article>
+      </section>
+
+      <!-- Extracted Metadata Bar -->
+      <section class="panel meta-panel" aria-labelledby="meta-heading">
+        <div class="meta-top">
+          <div>
+            <span class="eyebrow">Extracted Document Profile</span>
+            <h2 id="meta-heading" class="section-title-sm">Vendor &amp; Compliance Metadata</h2>
+          </div>
+          <div id="run-telemetry" class="telemetry-pill mono"></div>
+        </div>
+        <dl id="meta-grid" class="meta-grid"></dl>
+        <div id="quality-notes-wrap" class="quality-notes" hidden></div>
+      </section>
+
+      <!-- Detailed Line-Item Audit Table -->
+      <section class="panel table-panel" aria-labelledby="ledger-heading">
+        <div class="panel-head-row">
+          <div>
+            <span class="eyebrow">Line-by-Line Verification</span>
+            <h2 id="ledger-heading" class="section-title-sm">Invoice Reconciliation Ledger</h2>
+          </div>
+          <span class="table-hint">Every line shows extracted figures, PO match reasoning, and verbatim evidence</span>
+        </div>
+        <div class="table-scroll">
+          <table class="audit-table">
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>Invoice Item &amp; Evidence</th>
+                <th class="num">Qty / Unit</th>
+                <th class="num">Unit Rate</th>
+                <th class="num">Tax</th>
+                <th class="num">Stated Total</th>
+                <th class="num">Computed Expected</th>
+                <th>Reference Match</th>
+                <th class="num">Verified Impact</th>
+                <th>Status</th>
+              </tr>
+            </thead>
+            <tbody id="audit-table-body"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- Discrepancy Findings + AI Dispute Notice Split -->
+      <div class="bottom-grid">
+        <section class="panel findings-panel" aria-labelledby="findings-heading">
+          <div class="panel-head-row">
+            <div>
+              <span class="eyebrow">Audit Exceptions</span>
+              <h2 id="findings-heading" class="section-title-sm">Identified Discrepancies &amp; Review Flags</h2>
+            </div>
+            <div class="filter-pills" role="group" aria-label="Filter findings">
+              <button type="button" class="pill-btn is-active" data-filter="all">All</button>
+              <button type="button" class="pill-btn" data-filter="verified">Verified</button>
+              <button type="button" class="pill-btn" data-filter="verify">Needs Check</button>
+            </div>
+          </div>
+          <div id="findings-list" class="findings-list"></div>
+        </section>
+
+        <section class="panel dispute-panel" aria-labelledby="dispute-heading">
+          <div class="panel-head-row">
+            <div>
+              <span class="eyebrow">Action Layer</span>
+              <h2 id="dispute-heading" class="section-title-sm">Evidence-Backed Supplier Notice</h2>
+            </div>
+            <button id="copy-notice-btn" type="button" class="btn btn-secondary btn-sm">
+              Copy Notice
+            </button>
+          </div>
+
+          <div id="exec-summary-box" class="exec-summary"></div>
+
+          <div class="tabs" role="tablist" aria-label="Dispute message format">
+            <button
+              id="tab-whatsapp"
+              type="button"
+              class="tab-btn is-active"
+              role="tab"
+              aria-selected="true"
+              data-tab="whatsapp"
+            >
+              WhatsApp Notice
+            </button>
+            <button
+              id="tab-email"
+              type="button"
+              class="tab-btn"
+              role="tab"
+              aria-selected="false"
+              data-tab="email"
+            >
+              Formal Email / Credit Note
+            </button>
+          </div>
+
+          <div id="panel-whatsapp" class="tab-panel" role="tabpanel" aria-labelledby="tab-whatsapp">
+            <pre id="whatsapp-text" class="notice-box"></pre>
+          </div>
+
+          <div id="panel-email" class="tab-panel" role="tabpanel" aria-labelledby="tab-email" hidden>
+            <div class="email-subject-row">
+              <span class="field-label">Subject:</span>
+              <span id="email-subject-text" class="email-subject-val"></span>
+            </div>
+            <pre id="email-body-text" class="notice-box"></pre>
+          </div>
+        </section>
+      </div>
+    </div>
+  </main>
+
+  <!-- Sample Document Preview Modal -->
+  <div id="preview-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="modal-title" hidden>
+    <div class="modal-card">
+      <div class="modal-head">
+        <div>
+          <h3 id="modal-title" class="section-title-sm">Sample Document Preview</h3>
+          <p id="modal-subtitle" class="section-desc-sm"></p>
+        </div>
+        <button id="close-modal-btn" type="button" class="btn btn-ghost btn-sm" aria-label="Close preview">Close</button>
+      </div>
+      <div id="modal-body" class="modal-body"></div>
+    </div>
+  </div>
+
+  <script src="/static/app.js" defer></script>
+</body>
+</html>
